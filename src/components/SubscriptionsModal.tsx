@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { useClipboardCopy } from '@/hooks/useClipboardCopy';
 import { useBudget } from '@/contexts/BudgetContext';
-import { BillingCycle, Subscription, getDailyCost, getDailySubscriptionTotal } from '@/lib/storage';
+import { BillingCycle, Subscription, getDailyCost, getDailySubscriptionTotal, getTodayDateString } from '@/lib/storage';
+import { EndMode, MAX_SUBSCRIPTION_MONTHS, describeEndDate, formatEndDate, resolveEndDate } from '@/lib/subscriptionPeriod';
 import { MAX_SUBSCRIPTION_TITLE_LENGTH, parseSubscriptionTsv, subscriptionsToTsv } from '@/lib/subscriptionTsv';
 
 type CycleFilter = 'all' | BillingCycle;
@@ -23,6 +24,77 @@ const compareSubscriptions: Record<SortOrder, (a: Subscription, b: Subscription)
   newest: (a, b) => b.createdAt - a.createdAt,
 };
 
+const END_MODE_OPTIONS: { value: EndMode; label: string }[] = [
+  { value: 'none', label: 'No end date' },
+  { value: 'months', label: 'For months' },
+  { value: 'date', label: 'Until date' },
+];
+
+interface EndDateFieldsProps {
+  mode: EndMode;
+  months: string;
+  date: string;
+  today: string;
+  onModeChange: (mode: EndMode) => void;
+  onMonthsChange: (months: string) => void;
+  onDateChange: (date: string) => void;
+}
+
+// Optional end of a limited-time subscription, as a number of months from today or a date
+function EndDateFields({ mode, months, date, today, onModeChange, onMonthsChange, onDateChange }: EndDateFieldsProps) {
+  const endDate = resolveEndDate(mode, months, date, today);
+  const inputClass = 'px-3 py-2 bg-surface border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 text-gray-800';
+  return (
+    <div className="space-y-1">
+      <div className="flex gap-2">
+        <select
+          value={mode}
+          onChange={(e) => onModeChange(e.target.value as EndMode)}
+          aria-label="End"
+          className={inputClass}
+        >
+          {END_MODE_OPTIONS.map(option => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
+        {mode === 'months' && (
+          <div className="relative flex-1">
+            <input
+              type="number"
+              inputMode="numeric"
+              value={months}
+              onChange={(e) => onMonthsChange(e.target.value)}
+              aria-label="Months"
+              min="1"
+              max={MAX_SUBSCRIPTION_MONTHS}
+              step="1"
+              className={`w-full pr-20 ${inputClass}`}
+            />
+            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">months</span>
+          </div>
+        )}
+        {mode === 'date' && (
+          <input
+            type="date"
+            value={date}
+            min={today}
+            onChange={(e) => onDateChange(e.target.value)}
+            aria-label="End date"
+            className={`flex-1 w-0 ${inputClass}`}
+          />
+        )}
+      </div>
+      {mode !== 'none' && (
+        <p className={`text-xs ${endDate ? 'text-gray-500' : 'text-red-600'}`}>
+          {endDate
+            ? `Charged through ${formatEndDate(endDate)}, then removed automatically.`
+            : mode === 'months' ? `Enter 1 to ${MAX_SUBSCRIPTION_MONTHS} months.` : 'Choose today or a later date.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface SubscriptionsModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -33,6 +105,9 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [cycle, setCycle] = useState<BillingCycle>('monthly');
+  const [endMode, setEndMode] = useState<EndMode>('none');
+  const [endMonths, setEndMonths] = useState('3');
+  const [endDateInput, setEndDateInput] = useState('');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const { status: copyStatus, copy } = useClipboardCopy();
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,21 +118,27 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
   const [editTitle, setEditTitle] = useState('');
   const [editCycle, setEditCycle] = useState<BillingCycle>('monthly');
   const [editAmount, setEditAmount] = useState('');
+  const [editEndMode, setEditEndMode] = useState<EndMode>('none');
+  const [editEndMonths, setEditEndMonths] = useState('3');
+  const [editEndDate, setEditEndDate] = useState('');
   const [isBulkMode, setIsBulkMode] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const bulkCopy = useClipboardCopy();
 
   if (!isOpen) return null;
 
+  const today = getTodayDateString();
   const dailyTotal = getDailySubscriptionTotal(subscriptions);
-  const isValid = title.trim() !== '' && Number(amount) > 0;
+  const endDate = resolveEndDate(endMode, endMonths, endDateInput, today);
+  const isValid = title.trim() !== '' && Number(amount) > 0 && endDate !== null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isValid) return;
-    addSubscription(title.trim(), Number(amount), cycle);
+    addSubscription(title.trim(), Number(amount), cycle, endDate);
     setTitle('');
     setAmount('');
+    setEndMode('none');
   };
 
   const handleDelete = (id: string) => {
@@ -71,17 +152,24 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
     setEditTitle(subscription.title);
     setEditCycle(subscription.cycle);
     setEditAmount(String(subscription.amount));
+    setEditEndMode(subscription.endDate ? 'date' : 'none');
+    setEditEndMonths('3');
+    setEditEndDate(subscription.endDate ?? '');
     setDeleteTargetId(null);
   };
 
   const parsedEditAmount = Number(editAmount);
-  const isEditValid = editTitle.trim() !== '' && Number.isInteger(parsedEditAmount) && parsedEditAmount > 0;
+  const resolvedEditEndDate = resolveEndDate(editEndMode, editEndMonths, editEndDate, today);
+  const isEditValid = editTitle.trim() !== '' && Number.isInteger(parsedEditAmount) && parsedEditAmount > 0 && resolvedEditEndDate !== null;
 
   const handleSaveEdit = (id: string) => {
     if (!isEditValid) return;
-    replaceSubscriptions(subscriptions.map(s => (
-      s.id === id ? { ...s, title: editTitle.trim(), cycle: editCycle, amount: parsedEditAmount } : s
-    )));
+    replaceSubscriptions(subscriptions.map(s => {
+      if (s.id !== id) return s;
+      const updated: Subscription = { ...s, title: editTitle.trim(), cycle: editCycle, amount: parsedEditAmount, endDate: resolvedEditEndDate };
+      if (!resolvedEditEndDate) delete updated.endDate;
+      return updated;
+    }));
     setEditingId(null);
   };
 
@@ -205,6 +293,15 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
                 Add
               </button>
             </div>
+            <EndDateFields
+              mode={endMode}
+              months={endMonths}
+              date={endDateInput}
+              today={today}
+              onModeChange={setEndMode}
+              onMonthsChange={setEndMonths}
+              onDateChange={setEndDateInput}
+            />
           </form>
 
           {/* List */}
@@ -332,6 +429,15 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
                           />
                         </div>
                       </div>
+                      <EndDateFields
+                        mode={editEndMode}
+                        months={editEndMonths}
+                        date={editEndDate}
+                        today={today}
+                        onModeChange={setEditEndMode}
+                        onMonthsChange={setEditEndMonths}
+                        onDateChange={setEditEndDate}
+                      />
                       <div className="flex justify-between items-center">
                         {deleteTargetId === subscription.id ? (
                           <div className="flex items-center gap-2">
@@ -380,6 +486,9 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
                         <p className="text-xs text-purple-600">
                           -¥{getDailyCost(subscription).toLocaleString('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} / day
                         </p>
+                        {subscription.endDate && (
+                          <p className="text-xs text-amber-600">{describeEndDate(subscription.endDate, today)}</p>
+                        )}
                       </div>
                       <button
                         onClick={() => startEditing(subscription)}
@@ -398,7 +507,7 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
           /* Bulk edit: copy the TSV to any editor or AI, then paste the edited version back */
           <div className="flex-1 flex flex-col min-h-0 gap-2">
             <p className="text-xs text-gray-500">
-              Edit Title, Cycle (Monthly / Yearly) or Amount and paste the result back. Rows are matched by ID; rows with
+              Edit Title, Cycle (Monthly / Yearly), Amount or End (YYYY-MM-DD, empty for none) and paste the result back. Rows are matched by ID; rows with
               an empty or unknown ID (e.g. copied from another device) are added. Subscriptions you remove from the text are kept.
             </p>
             <div className="flex justify-end gap-2 text-sm">
@@ -428,7 +537,7 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
             <textarea
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
-              placeholder={'Paste TSV with a header row, e.g.\nID\tTitle\tCycle\tAmount\n\tNetflix\tMonthly\t1490'}
+              placeholder={'Paste TSV with a header row, e.g.\nID\tTitle\tCycle\tAmount\tEnd\n\tNetflix\tMonthly\t1490\t'}
               aria-label="Subscriptions as TSV"
               spellCheck={false}
               wrap="off"
@@ -452,7 +561,7 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
         )}
 
         <p className="mt-4 text-xs text-gray-400">
-          The daily cost of all subscriptions is deducted from your budget every day.
+          The daily cost of all subscriptions is deducted from your budget every day. Subscriptions with an end date are removed after their last day.
         </p>
 
         <div className="mt-4 pt-4 border-t border-gray-200">

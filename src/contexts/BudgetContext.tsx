@@ -20,7 +20,7 @@ interface BudgetContextType {
   removeIncome: (id: string, amount: number) => void;
   editTransaction: (type: 'expense' | 'income', id: string, changes: RecordChanges) => void;
   bulkEditTransactions: (edits: TransactionEdit[], additions?: TsvAddition[]) => void;
-  addSubscription: (title: string, amount: number, cycle: BillingCycle) => void;
+  addSubscription: (title: string, amount: number, cycle: BillingCycle, endDate?: string) => void;
   removeSubscription: (id: string) => void;
   replaceSubscriptions: (subscriptions: Subscription[]) => void;
   restoreData: (data: Record<string, string | null>) => void;
@@ -179,8 +179,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const addSubscription = (title: string, amount: number, cycle: BillingCycle) => {
-    const subscription = addSubscriptionRecord(title, amount, cycle);
+  const addSubscription = (title: string, amount: number, cycle: BillingCycle, endDate?: string) => {
+    const subscription = addSubscriptionRecord(title, amount, cycle, endDate);
     setSubscriptions(prev => [...prev, subscription]);
   };
 

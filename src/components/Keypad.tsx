@@ -57,10 +57,11 @@ export default function Keypad() {
   const trimmedCategory = category.trim();
   const matching = (values: string[], current: string) =>
     values.filter(v => v !== current && v.toLowerCase().includes(current.toLowerCase())).slice(0, MAX_NOTE_SUGGESTIONS);
-  // While typing, the OS keyboard covers the keypad, so the chip row offers memos or categories instead
+  // While typing, the OS keyboard covers the keypad, so the chip row offers memos or categories instead.
+  // A category filled in from the memo isn't a search term, so every other category is offered.
   const textSuggestions =
     focusedField === 'note' ? matching(getFrequentNotes(allRecords), trimmedNote)
-    : focusedField === 'category' ? matching(getFrequentCategories(allRecords), trimmedCategory)
+    : focusedField === 'category' ? matching(getFrequentCategories(allRecords), isCategoryTouched ? trimmedCategory : '').filter(v => v !== trimmedCategory)
     : [];
   // Once an amount is typed, offer the memos most often recorded with that (or a nearby) amount
   const amountMatches = canSubmit && !trimmedNote ? getTopEntriesForAmount(allRecords, amount) : [];
@@ -218,7 +219,11 @@ export default function Keypad() {
             type="text"
             value={category}
             onChange={(e) => updateCategory(e.target.value)}
-            onFocus={() => setFocusedField('category')}
+            onFocus={(e) => {
+              setFocusedField('category');
+              // Typing replaces an auto-filled category instead of appending to it
+              if (!isCategoryTouched) e.target.select();
+            }}
             onBlur={() => setFocusedField(null)}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
             maxLength={MAX_CATEGORY_LENGTH}

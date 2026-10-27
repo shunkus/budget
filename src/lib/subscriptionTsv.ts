@@ -1,10 +1,11 @@
 import { BillingCycle, Subscription } from '@/lib/storage';
+import { normalizeDateString } from '@/lib/subscriptionPeriod';
 
 // Shared by the web app and the mobile app
 
 export const MAX_SUBSCRIPTION_TITLE_LENGTH = 50;
 
-const HEADERS = ['ID', 'Title', 'Cycle', 'Amount'];
+const HEADERS = ['ID', 'Title', 'Cycle', 'Amount', 'End'];
 
 const clean = (value: string | undefined) => (value ?? '').replace(/[\t\r\n]+/g, ' ').trim();
 
@@ -18,7 +19,7 @@ function parseCycle(value: string): BillingCycle | null {
 }
 
 export function subscriptionsToTsv(subscriptions: Subscription[]): string {
-  const rows = subscriptions.map(s => [s.id, clean(s.title), cycleLabel(s.cycle), String(s.amount)].join('\t'));
+  const rows = subscriptions.map(s => [s.id, clean(s.title), cycleLabel(s.cycle), String(s.amount), s.endDate ?? ''].join('\t'));
   return [HEADERS.join('\t'), ...rows].join('\n');
 }
 
@@ -32,6 +33,7 @@ export interface SubscriptionTsvResult {
 // Rows with a known ID update that subscription. Rows with an empty ID add a new one, and rows with an
 // unknown ID (e.g. copied from another device) add it under that ID, so pasting the same list again
 // updates instead of duplicating. Subscriptions left out of the paste are kept; nothing is deleted.
+// End (YYYY-MM-DD) is optional: empty means no end date.
 export function parseSubscriptionTsv(text: string, current: Subscription[], now = Date.now()): SubscriptionTsvResult {
   const lines = text.split(/\r?\n/).filter(line => line.trim() !== '');
   const empty = (error: string): SubscriptionTsvResult => ({ subscriptions: current, updatedCount: 0, addedCount: 0, errors: [error] });
@@ -39,7 +41,8 @@ export function parseSubscriptionTsv(text: string, current: Subscription[], now 
 
   const header = lines[0].split('\t').map(h => h.trim().toLowerCase());
   const col = (name: string) => header.indexOf(name.toLowerCase());
-  const [idCol, titleCol, cycleCol, amountCol] = [col('ID'), col('Title'), col('Cycle'), col('Amount')];
+  const [idCol, titleCol, cycleCol, amountCol, endCol] = [col('ID'), col('Title'), col('Cycle'), col('Amount'), col('End')];
+  const today = new Date(now + 9 * 60 * 60 * 1000).toISOString().split('T')[0];
   if (idCol === -1 && titleCol === -1) return empty('Header row must include an "ID" or "Title" column.');
 
   const byId = new Map(current.map(s => [s.id, s]));
@@ -84,14 +87,38 @@ export function parseSubscriptionTsv(text: string, current: Subscription[], now 
       amount = Number(raw);
     }
 
+    let endDate = existing?.endDate;
+    if (endCol !== -1) {
+      const raw = clean(cells[endCol]);
+      const normalized = raw ? normalizeDateString(raw) : undefined;
+      if (normalized === null) {
+        errors.push(`Line ${lineNo}: end date must be YYYY-MM-DD`);
+        return;
+      }
+      if (normalized && normalized < today && normalized !== existing?.endDate) {
+        errors.push(`Line ${lineNo}: end date is in the past`);
+        return;
+      }
+      endDate = normalized;
+    }
+
     if (existing) {
-      if (title !== existing.title || cycle !== existing.cycle || amount !== existing.amount) {
-        updates.set(existing.id, { ...existing, title, cycle, amount });
+      if (title !== existing.title || cycle !== existing.cycle || amount !== existing.amount || endDate !== existing.endDate) {
+        const updated: Subscription = { ...existing, title, cycle, amount, endDate };
+        if (!endDate) delete updated.endDate;
+        updates.set(existing.id, updated);
       } else {
         updates.set(existing.id, existing);
       }
     } else {
-      added.push({ id: id || `${now}-${added.length}-${Math.random().toString(36).substring(2, 8)}`, title, amount, cycle, createdAt: now });
+      added.push({
+        id: id || `${now}-${added.length}-${Math.random().toString(36).substring(2, 8)}`,
+        title,
+        amount,
+        cycle,
+        createdAt: now,
+        ...(endDate ? { endDate } : {}),
+      });
     }
   });
 

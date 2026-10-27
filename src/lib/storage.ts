@@ -1,3 +1,5 @@
+import { getChargeableDays, isSubscriptionExpired } from '@/lib/subscriptionPeriod';
+
 // Local storage keys
 const STORAGE_KEYS = {
   IS_LOGGED_IN: 'budget_logged_in',
@@ -34,6 +36,7 @@ export interface Subscription {
   amount: number;
   cycle: BillingCycle;
   createdAt: number;
+  endDate?: string; // YYYY-MM-DD (JST), last day charged; removed after it
 }
 
 export interface BudgetData {
@@ -137,12 +140,16 @@ export function calculateAndUpdateBudget(): BudgetData {
         addDailyBudgetToHistory(addedBudget);
       }
 
-      const subscriptionCost = Math.round(daysPassed * getDailySubscriptionTotal());
+      const subscriptions = getSubscriptions();
+      const subscriptionCost = getSubscriptionCost(subscriptions, data.lastUpdateDate, today);
       if (subscriptionCost > 0) {
         data.currentBudget -= subscriptionCost;
         // Record subscription deduction to expense history
         addSubscriptionCostToHistory(subscriptionCost);
       }
+      // Limited-time subscriptions disappear once their last day has passed
+      const active = subscriptions.filter(s => !isSubscriptionExpired(s, today));
+      if (active.length !== subscriptions.length) saveSubscriptions(active);
 
       data.lastUpdateDate = today;
       saveBudgetData(data);
@@ -367,7 +374,7 @@ export function getSubscriptions(): Subscription[] {
   }
 }
 
-export function addSubscriptionRecord(title: string, amount: number, cycle: BillingCycle): Subscription {
+export function addSubscriptionRecord(title: string, amount: number, cycle: BillingCycle, endDate?: string): Subscription {
   const subscriptions = getSubscriptions();
   const now = Date.now();
 
@@ -377,6 +384,7 @@ export function addSubscriptionRecord(title: string, amount: number, cycle: Bill
     amount,
     cycle,
     createdAt: now,
+    ...(endDate ? { endDate } : {}),
   };
 
   subscriptions.push(subscription);
@@ -402,4 +410,10 @@ export function getDailyCost(subscription: Subscription): number {
 
 export function getDailySubscriptionTotal(subscriptions: Subscription[] = getSubscriptions()): number {
   return subscriptions.reduce((sum, s) => sum + getDailyCost(s), 0);
+}
+
+// Total to deduct when catching up from lastUpdateDate to today; limited-time subscriptions
+// are only charged through their end date
+export function getSubscriptionCost(subscriptions: Subscription[], lastUpdateDate: string, today: string): number {
+  return Math.round(subscriptions.reduce((sum, s) => sum + getDailyCost(s) * getChargeableDays(s.endDate, lastUpdateDate, today), 0));
 }
