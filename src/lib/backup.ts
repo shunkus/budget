@@ -2,7 +2,9 @@
 // so a backup taken on one can be restored on the other.
 
 const APP_ID = 'budget-manager';
-const VERSION = 1;
+// Version 2 added the repayment. A backup without one is still written as version 1, so an app
+// that only knows version 1 can keep restoring it.
+const VERSION = 2;
 
 // Data only; device preferences (theme, keypad size) and login state stay on each device
 export const BACKUP_KEYS = [
@@ -12,6 +14,7 @@ export const BACKUP_KEYS = [
   'budget_expense_history',
   'budget_income_history',
   'budget_subscriptions',
+  'budget_repayment',
 ] as const;
 
 interface Backup {
@@ -22,11 +25,12 @@ interface Backup {
 }
 
 export function createBackup(read: (key: string) => string | null): string {
+  const data = Object.fromEntries(BACKUP_KEYS.map(key => [key, read(key)]));
   const backup: Backup = {
     app: APP_ID,
-    version: VERSION,
+    version: data.budget_repayment ? VERSION : 1,
     exportedAt: new Date().toISOString(),
-    data: Object.fromEntries(BACKUP_KEYS.map(key => [key, read(key)])),
+    data,
   };
   return JSON.stringify(backup);
 }

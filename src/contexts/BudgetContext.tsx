@@ -1,8 +1,9 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { BudgetData, BillingCycle, ExpenseRecord, IncomeRecord, Subscription, saveBudgetData, calculateAndUpdateBudget, getBudgetData, getTodayDateString, getExpenseHistory, addExpenseRecord, deleteExpenseRecord, getIncomeHistory, addIncomeRecord, deleteIncomeRecord, applyRecordChanges, RecordChanges, TransactionEdit, saveExpenseHistory, saveIncomeHistory, getSubscriptions, addSubscriptionRecord, deleteSubscriptionRecord, saveSubscriptions } from '@/lib/storage';
+import { BudgetData, BillingCycle, ExpenseRecord, IncomeRecord, Subscription, saveBudgetData, calculateAndUpdateBudget, getBudgetData, getTodayDateString, getRepayment, saveRepayment, getExpenseHistory, addExpenseRecord, deleteExpenseRecord, getIncomeHistory, addIncomeRecord, deleteIncomeRecord, applyRecordChanges, RecordChanges, TransactionEdit, saveExpenseHistory, saveIncomeHistory, getSubscriptions, addSubscriptionRecord, deleteSubscriptionRecord, saveSubscriptions } from '@/lib/storage';
 import { restoreBackup } from '@/lib/backup';
+import type { Repayment } from '@/lib/repayment';
 import type { TsvAddition } from '@/lib/tsv';
 
 interface BudgetContextType {
@@ -10,6 +11,7 @@ interface BudgetContextType {
   expenseHistory: ExpenseRecord[];
   incomeHistory: IncomeRecord[];
   subscriptions: Subscription[];
+  repayment: Repayment | null;
   isLoading: boolean;
   updateDailyBudget: (amount: number) => void;
   updateCurrentBudget: (amount: number) => void;
@@ -23,6 +25,8 @@ interface BudgetContextType {
   addSubscription: (title: string, amount: number, cycle: BillingCycle, endDate?: string) => void;
   removeSubscription: (id: string) => void;
   replaceSubscriptions: (subscriptions: Subscription[]) => void;
+  startRepayment: (perDay: number) => void;
+  endRepayment: () => void;
   restoreData: (data: Record<string, string | null>) => void;
   refreshBudget: () => void;
 }
@@ -38,6 +42,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const [expenseHistory, setExpenseHistory] = useState<ExpenseRecord[]>([]);
   const [incomeHistory, setIncomeHistory] = useState<IncomeRecord[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [repayment, setRepayment] = useState<Repayment | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   // Show what is in storage: other tabs may have written to it since this tab last read it
@@ -46,6 +51,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     setExpenseHistory(getExpenseHistory());
     setIncomeHistory(getIncomeHistory());
     setSubscriptions(getSubscriptions());
+    setRepayment(getRepayment());
   }, []);
 
   const refreshBudget = useCallback(() => {
@@ -173,6 +179,26 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   // Used by single edits and TSV bulk edits, which produce the full updated list
   const replaceSubscriptions = (next: Subscription[]) => mutate(() => saveSubscriptions(next));
 
+  // Move a negative budget into the repayment (added to one already running) and set the budget
+  // back to ¥0; `perDay` is kept back from each day's daily budget until it is paid back.
+  // With the budget at ¥0 or more, this only changes the pace of the current repayment.
+  const startRepayment = (perDay: number) => mutate(() => {
+    const { currentBudget } = getBudgetData();
+    const shortfall = Math.max(0, -currentBudget);
+    const remaining = (getRepayment()?.remaining ?? 0) + shortfall;
+    if (remaining <= 0 || perDay <= 0) return;
+    saveRepayment({ remaining, perDay: Math.min(perDay, remaining) });
+    if (shortfall > 0) saveBudgetData({ currentBudget: 0 });
+  });
+
+  // Stop repaying: what is left comes out of the budget at once
+  const endRepayment = () => mutate(() => {
+    const current = getRepayment();
+    if (!current) return;
+    saveRepayment(null);
+    adjustBudget(-current.remaining);
+  });
+
   // Replace all data with a backup, then catch up on days passed since its last update
   const restoreData = (data: Record<string, string | null>) => {
     restoreBackup(data, (key, value) => localStorage.setItem(key, value), key => localStorage.removeItem(key));
@@ -181,7 +207,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
   return (
     <BudgetContext.Provider
-      value={{ budgetData, expenseHistory, incomeHistory, subscriptions, isLoading, updateDailyBudget, updateCurrentBudget, updateLastUpdateDate, addExpense, removeExpense, addIncome, removeIncome, editTransaction, bulkEditTransactions, addSubscription, removeSubscription, replaceSubscriptions, restoreData, refreshBudget }}
+      value={{ budgetData, expenseHistory, incomeHistory, subscriptions, repayment, isLoading, updateDailyBudget, updateCurrentBudget, updateLastUpdateDate, addExpense, removeExpense, addIncome, removeIncome, editTransaction, bulkEditTransactions, addSubscription, removeSubscription, replaceSubscriptions, startRepayment, endRepayment, restoreData, refreshBudget }}
     >
       {children}
     </BudgetContext.Provider>

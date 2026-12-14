@@ -7,10 +7,13 @@ import Keypad from './Keypad';
 import ExpenseHistoryModal from './ExpenseHistoryModal';
 import SubscriptionsModal from './SubscriptionsModal';
 import StatsModal from './StatsModal';
-import { getDailySubscriptionTotal } from '@/lib/storage';
+import RepaymentModal from './RepaymentModal';
+import { getCurrentPlan } from '@/lib/repayment';
+import { getDailySubscriptionTotal, getTodayDateString } from '@/lib/storage';
 
 export default function Dashboard() {
-  const { budgetData, subscriptions, isLoading, updateCurrentBudget } = useBudget();
+  const { budgetData, subscriptions, repayment, isLoading, updateCurrentBudget } = useBudget();
+  const [isRepaymentOpen, setIsRepaymentOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isSubscriptionsOpen, setIsSubscriptionsOpen] = useState(false);
@@ -194,6 +197,26 @@ export default function Dashboard() {
               </button>
             )}
           </p>
+          {/* A negative budget can be paid back out of the coming days' daily budget */}
+          {budgetData.currentBudget < 0 && (
+            <button
+              type="button"
+              onClick={() => setIsRepaymentOpen(true)}
+              className="mt-2 px-3 py-1 text-sm font-medium text-orange-700 bg-orange-100 rounded-full hover:bg-orange-200 transition-colors"
+            >
+              Repay {formatCurrency(-budgetData.currentBudget)} over several days
+            </button>
+          )}
+          {repayment && (
+            <button
+              type="button"
+              onClick={() => setIsRepaymentOpen(true)}
+              className="block mx-auto mt-1 text-sm text-orange-600 hover:text-orange-700 transition-colors"
+            >
+              Repaying {formatCurrency(repayment.perDay)} / day · {formatCurrency(repayment.remaining)} left · until{' '}
+              {getCurrentPlan(repayment, getTodayDateString()).endDate.replace(/-/g, '/')}
+            </button>
+          )}
         </div>
 
         {/* Transaction Input: pinned to the bottom; its resize handle sits in the top gap */}
@@ -210,6 +233,9 @@ export default function Dashboard() {
 
       {/* Statistics Modal */}
       <StatsModal isOpen={isStatsOpen} onClose={() => setIsStatsOpen(false)} />
+
+      {/* Repayment Modal: mounted only while open so it starts from the current budget */}
+      {isRepaymentOpen && <RepaymentModal onClose={() => setIsRepaymentOpen(false)} />}
 
       {/* Expense History Modal */}
       <ExpenseHistoryModal isOpen={isHistoryOpen} onClose={() => setIsHistoryOpen(false)} />

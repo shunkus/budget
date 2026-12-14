@@ -1,3 +1,4 @@
+import { Repayment, getRepaidAmount, parseRepayment } from '@/lib/repayment';
 import { getChargedDaysThrough, isSubscriptionExpired } from '@/lib/subscriptionPeriod';
 
 // Local storage keys
@@ -9,6 +10,7 @@ const STORAGE_KEYS = {
   EXPENSE_HISTORY: 'budget_expense_history',
   INCOME_HISTORY: 'budget_income_history',
   SUBSCRIPTIONS: 'budget_subscriptions',
+  REPAYMENT: 'budget_repayment',
   KEYPAD_KEY_HEIGHT: 'budget_keypad_key_height',
 } as const;
 
@@ -20,6 +22,7 @@ export interface TransactionRecord {
   timestamp: number; // Unix timestamp for sorting
   isDaily?: boolean; // true if this is a daily budget addition
   isSubscription?: boolean; // true if this is a daily subscription deduction
+  repaid?: number; // on a daily budget addition: the part kept back to repay a shortfall
   note?: string; // optional free-text memo
   category?: string; // optional free-text category
 }
@@ -134,10 +137,16 @@ export function calculateAndUpdateBudget(): BudgetData {
     const daysPassed = getDaysDifference(data.lastUpdateDate, today);
     if (daysPassed > 0) {
       if (data.dailyBudget > 0) {
-        const addedBudget = daysPassed * data.dailyBudget;
+        // Part of the daily budget goes to paying back a shortfall moved into a repayment
+        const repayment = getRepayment();
+        const repaid = getRepaidAmount(repayment, daysPassed, data.dailyBudget);
+        if (repayment && repaid > 0) {
+          saveRepayment(repayment.remaining > repaid ? { ...repayment, remaining: repayment.remaining - repaid } : null);
+        }
+        const addedBudget = daysPassed * data.dailyBudget - repaid;
         data.currentBudget += addedBudget;
         // Record daily budget addition to income history
-        addDailyBudgetToHistory(addedBudget);
+        addDailyBudgetToHistory(addedBudget, repaid);
       }
 
       const subscriptions = getSubscriptions();
@@ -160,7 +169,7 @@ export function calculateAndUpdateBudget(): BudgetData {
 }
 
 // Add daily budget to income history
-function addDailyBudgetToHistory(totalAmount: number): void {
+function addDailyBudgetToHistory(totalAmount: number, repaid: number): void {
   if (typeof window === 'undefined') return;
 
   const history = getIncomeHistory();
@@ -172,6 +181,7 @@ function addDailyBudgetToHistory(totalAmount: number): void {
     date: getTodayDateString(),
     timestamp: now.getTime(),
     isDaily: true,
+    ...(repaid > 0 ? { repaid } : {}),
   };
 
   history.push(record);
@@ -358,6 +368,20 @@ export function deleteIncomeRecord(id: string): void {
   const history = getIncomeHistory();
   const filteredHistory = history.filter(r => r.id !== id);
   localStorage.setItem(STORAGE_KEYS.INCOME_HISTORY, JSON.stringify(filteredHistory));
+}
+
+// Repayment of a shortfall, paid back out of the daily budget (see lib/repayment.ts)
+export function getRepayment(): Repayment | null {
+  if (typeof window === 'undefined') return null;
+  return parseRepayment(localStorage.getItem(STORAGE_KEYS.REPAYMENT));
+}
+
+export function saveRepayment(repayment: Repayment | null): void {
+  if (repayment) {
+    localStorage.setItem(STORAGE_KEYS.REPAYMENT, JSON.stringify(repayment));
+  } else {
+    localStorage.removeItem(STORAGE_KEYS.REPAYMENT);
+  }
 }
 
 // Subscription functions

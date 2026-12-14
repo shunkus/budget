@@ -32,6 +32,7 @@ interface TransactionItem {
   type: 'expense' | 'income';
   isDaily?: boolean;
   isSubscription?: boolean;
+  repaid?: number;
   note?: string;
   category?: string;
 }
@@ -487,6 +488,11 @@ export default function ExpenseHistoryModal({ isOpen, onClose }: ExpenseHistoryM
                                 Daily
                               </span>
                             )}
+                            {record.isDaily && record.repaid ? (
+                              <span className="ml-2 text-xs font-normal text-orange-600 bg-orange-100 px-1.5 py-0.5 rounded">
+                                Repaid ¥{record.repaid.toLocaleString()}
+                              </span>
+                            ) : null}
                             {record.isSubscription && (
                               <span className="ml-2 text-xs font-normal text-purple-600 bg-purple-100 px-1.5 py-0.5 rounded">
                                 Subscriptions
