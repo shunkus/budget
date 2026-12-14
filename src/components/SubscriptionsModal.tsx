@@ -262,6 +262,7 @@ export default function SubscriptionsModal({ isOpen, onClose }: SubscriptionsMod
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Title (e.g. Netflix)"
+              maxLength={MAX_SUBSCRIPTION_TITLE_LENGTH}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 text-gray-800"
             />
             <div className="flex gap-2">

@@ -1,4 +1,4 @@
-import { getChargeableDays, isSubscriptionExpired } from '@/lib/subscriptionPeriod';
+import { getChargedDaysThrough, isSubscriptionExpired } from '@/lib/subscriptionPeriod';
 
 // Local storage keys
 const STORAGE_KEYS = {
@@ -413,7 +413,10 @@ export function getDailySubscriptionTotal(subscriptions: Subscription[] = getSub
 }
 
 // Total to deduct when catching up from lastUpdateDate to today; limited-time subscriptions
-// are only charged through their end date
+// are only charged through their end date. Rounding the running totals (instead of each
+// catch-up) keeps small amounts such as ¥180/year from being rounded down to ¥0 every day.
 export function getSubscriptionCost(subscriptions: Subscription[], lastUpdateDate: string, today: string): number {
-  return Math.round(subscriptions.reduce((sum, s) => sum + getDailyCost(s) * getChargeableDays(s.endDate, lastUpdateDate, today), 0));
+  const totalThrough = (date: string) =>
+    subscriptions.reduce((sum, s) => sum + getDailyCost(s) * getChargedDaysThrough(s.endDate, date), 0);
+  return Math.max(0, Math.round(totalThrough(today)) - Math.round(totalThrough(lastUpdateDate)));
 }

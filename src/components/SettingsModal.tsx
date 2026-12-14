@@ -46,8 +46,9 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   };
 
   const handleSave = () => {
+    // An emptied or invalid field keeps the current daily budget instead of setting it to ¥0
     const amount = Number(dailyAmount);
-    if (!isNaN(amount) && amount >= 0) {
+    if (dailyAmount.trim() !== '' && Number.isInteger(amount) && amount >= 0 && amount !== budgetData.dailyBudget) {
       updateDailyBudget(amount);
     }
     if (lastUpdate && lastUpdate !== budgetData.lastUpdateDate) {
@@ -69,7 +70,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-surface rounded-lg p-6 w-full max-w-md mx-4">
+      <div className="bg-surface rounded-lg p-6 w-full max-w-md mx-4 max-h-[90dvh] overflow-y-auto">
         <h2 className="text-xl font-bold mb-4 text-gray-800">Settings</h2>
         <div className="mb-4">
           <label htmlFor="dailyBudget" className="block text-sm font-medium text-gray-700 mb-2">

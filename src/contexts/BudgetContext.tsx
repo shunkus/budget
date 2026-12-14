@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { BudgetData, BillingCycle, ExpenseRecord, IncomeRecord, Subscription, saveBudgetData, calculateAndUpdateBudget, getExpenseHistory, addExpenseRecord, deleteExpenseRecord, getIncomeHistory, addIncomeRecord, deleteIncomeRecord, updateExpenseRecord, updateIncomeRecord, applyRecordChanges, RecordChanges, TransactionEdit, saveExpenseHistory, saveIncomeHistory, getSubscriptions, addSubscriptionRecord, deleteSubscriptionRecord, saveSubscriptions } from '@/lib/storage';
+import { BudgetData, BillingCycle, ExpenseRecord, IncomeRecord, Subscription, saveBudgetData, calculateAndUpdateBudget, getBudgetData, getTodayDateString, getExpenseHistory, addExpenseRecord, deleteExpenseRecord, getIncomeHistory, addIncomeRecord, deleteIncomeRecord, applyRecordChanges, RecordChanges, TransactionEdit, saveExpenseHistory, saveIncomeHistory, getSubscriptions, addSubscriptionRecord, deleteSubscriptionRecord, saveSubscriptions } from '@/lib/storage';
 import { restoreBackup } from '@/lib/backup';
 import type { TsvAddition } from '@/lib/tsv';
 
@@ -15,9 +15,9 @@ interface BudgetContextType {
   updateCurrentBudget: (amount: number) => void;
   updateLastUpdateDate: (date: string) => void;
   addExpense: (amount: number, note?: string, category?: string) => void;
-  removeExpense: (id: string, amount: number) => void;
+  removeExpense: (id: string) => void;
   addIncome: (amount: number, note?: string, category?: string) => void;
-  removeIncome: (id: string, amount: number) => void;
+  removeIncome: (id: string) => void;
   editTransaction: (type: 'expense' | 'income', id: string, changes: RecordChanges) => void;
   bulkEditTransactions: (edits: TransactionEdit[], additions?: TsvAddition[]) => void;
   addSubscription: (title: string, amount: number, cycle: BillingCycle, endDate?: string) => void;
@@ -40,112 +40,104 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const refreshBudget = useCallback(() => {
-    const updatedData = calculateAndUpdateBudget();
-    setBudgetData(updatedData);
+  // Show what is in storage: other tabs may have written to it since this tab last read it
+  const sync = useCallback(() => {
+    setBudgetData(getBudgetData());
     setExpenseHistory(getExpenseHistory());
     setIncomeHistory(getIncomeHistory());
     setSubscriptions(getSubscriptions());
   }, []);
+
+  const refreshBudget = useCallback(() => {
+    calculateAndUpdateBudget();
+    sync();
+  }, [sync]);
 
   useEffect(() => {
     refreshBudget();
     setIsLoading(false);
   }, [refreshBudget]);
 
-  const updateDailyBudget = (amount: number) => {
-    const newData = { ...budgetData, dailyBudget: amount };
-    saveBudgetData({ dailyBudget: amount });
-    setBudgetData(newData);
+  // Another tab changed the data
+  useEffect(() => {
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [sync]);
+
+  // A tab left open for days: catch up when it comes back, and when the date changes while open
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshBudget();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    let day = getTodayDateString();
+    const timer = window.setInterval(() => {
+      const today = getTodayDateString();
+      if (today !== day) {
+        day = today;
+        refreshBudget();
+      }
+    }, 60 * 1000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(timer);
+    };
+  }, [refreshBudget]);
+
+  // Every change reads the latest stored values, after catching up on the days passed, so a stale
+  // tab neither overwrites newer data nor charges a new subscription for days before it existed
+  const mutate = (change: () => void) => {
+    calculateAndUpdateBudget();
+    change();
+    refreshBudget();
   };
 
-  const updateCurrentBudget = (amount: number) => {
-    const newData = { ...budgetData, currentBudget: amount };
-    saveBudgetData({ currentBudget: amount });
-    setBudgetData(newData);
+  const adjustBudget = (delta: number) => {
+    if (delta !== 0) saveBudgetData({ currentBudget: getBudgetData().currentBudget + delta });
   };
 
-  const updateLastUpdateDate = (date: string) => {
-    const newData = { ...budgetData, lastUpdateDate: date };
-    saveBudgetData({ lastUpdateDate: date });
-    setBudgetData(newData);
-  };
+  const updateDailyBudget = (amount: number) => mutate(() => saveBudgetData({ dailyBudget: amount }));
 
-  const addExpense = (amount: number, note?: string, category?: string) => {
-    // Add to history
-    const record = addExpenseRecord(amount, note, category);
-    setExpenseHistory(prev => [...prev, record]);
-    // Deduct from budget
-    const newBudget = budgetData.currentBudget - amount;
-    const newData = { ...budgetData, currentBudget: newBudget };
-    saveBudgetData({ currentBudget: newBudget });
-    setBudgetData(newData);
-  };
+  const updateCurrentBudget = (amount: number) => mutate(() => saveBudgetData({ currentBudget: amount }));
 
-  const removeExpense = (id: string, amount: number) => {
-    // Remove from history
+  // Moving the date back adds the days in between again
+  const updateLastUpdateDate = (date: string) => mutate(() => saveBudgetData({ lastUpdateDate: date }));
+
+  const addExpense = (amount: number, note?: string, category?: string) => mutate(() => {
+    addExpenseRecord(amount, note, category);
+    adjustBudget(-amount);
+  });
+
+  // The amount comes from the stored record, so a record already deleted in another tab is not
+  // refunded twice
+  const removeExpense = (id: string) => mutate(() => {
+    const record = getExpenseHistory().find(r => r.id === id);
+    if (!record) return;
     deleteExpenseRecord(id);
-    setExpenseHistory(prev => prev.filter(r => r.id !== id));
-    // Restore to budget
-    const newBudget = budgetData.currentBudget + amount;
-    const newData = { ...budgetData, currentBudget: newBudget };
-    saveBudgetData({ currentBudget: newBudget });
-    setBudgetData(newData);
-  };
+    adjustBudget(record.amount);
+  });
 
-  const addIncome = (amount: number, note?: string, category?: string) => {
-    // Add to history
-    const record = addIncomeRecord(amount, note, category);
-    setIncomeHistory(prev => [...prev, record]);
-    // Add to budget
-    const newBudget = budgetData.currentBudget + amount;
-    const newData = { ...budgetData, currentBudget: newBudget };
-    saveBudgetData({ currentBudget: newBudget });
-    setBudgetData(newData);
-  };
+  const addIncome = (amount: number, note?: string, category?: string) => mutate(() => {
+    addIncomeRecord(amount, note, category);
+    adjustBudget(amount);
+  });
 
-  const removeIncome = (id: string, amount: number) => {
-    // Remove from history
+  const removeIncome = (id: string) => mutate(() => {
+    const record = getIncomeHistory().find(r => r.id === id);
+    if (!record) return;
     deleteIncomeRecord(id);
-    setIncomeHistory(prev => prev.filter(r => r.id !== id));
-    // Deduct from budget
-    const newBudget = budgetData.currentBudget - amount;
-    const newData = { ...budgetData, currentBudget: newBudget };
-    saveBudgetData({ currentBudget: newBudget });
-    setBudgetData(newData);
-  };
+    adjustBudget(-record.amount);
+  });
 
-  const editTransaction = (type: 'expense' | 'income', id: string, changes: RecordChanges) => {
-    const history = type === 'expense' ? expenseHistory : incomeHistory;
-    const original = history.find(r => r.id === id);
-    if (!original) return;
-
-    if (type === 'expense') {
-      updateExpenseRecord(id, changes);
-    } else {
-      updateIncomeRecord(id, changes);
-    }
-    if (type === 'expense') {
-      setExpenseHistory(prev => applyRecordChanges(prev, id, changes));
-    } else {
-      setIncomeHistory(prev => applyRecordChanges(prev, id, changes));
-    }
-
-    // Adjust budget by the difference: a larger expense lowers it, a larger income raises it
-    const diff = changes.amount - original.amount;
-    if (diff !== 0) {
-      const newBudget = budgetData.currentBudget + (type === 'expense' ? -diff : diff);
-      saveBudgetData({ currentBudget: newBudget });
-      setBudgetData({ ...budgetData, currentBudget: newBudget });
-    }
-  };
+  const editTransaction = (type: 'expense' | 'income', id: string, changes: RecordChanges) =>
+    bulkEditTransactions([{ type, id, changes }]);
 
   // Apply many edits at once (e.g. from a pasted TSV): one write per history and one budget update
   // Added rows (e.g. history copied from another device) are recorded as history only; the budget
   // moves just by the amount differences of edited records
-  const bulkEditTransactions = (edits: TransactionEdit[], additions: TsvAddition[] = []) => {
-    let nextExpenses = expenseHistory;
-    let nextIncome = incomeHistory;
+  const bulkEditTransactions = (edits: TransactionEdit[], additions: TsvAddition[] = []) => mutate(() => {
+    let nextExpenses = getExpenseHistory();
+    let nextIncome = getIncomeHistory();
     let budgetDelta = 0;
 
     for (const { type, id, changes } of edits) {
@@ -170,30 +162,16 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
     saveExpenseHistory(nextExpenses);
     saveIncomeHistory(nextIncome);
-    setExpenseHistory(nextExpenses);
-    setIncomeHistory(nextIncome);
-    if (budgetDelta !== 0) {
-      const newBudget = budgetData.currentBudget + budgetDelta;
-      saveBudgetData({ currentBudget: newBudget });
-      setBudgetData({ ...budgetData, currentBudget: newBudget });
-    }
-  };
+    adjustBudget(budgetDelta);
+  });
 
-  const addSubscription = (title: string, amount: number, cycle: BillingCycle, endDate?: string) => {
-    const subscription = addSubscriptionRecord(title, amount, cycle, endDate);
-    setSubscriptions(prev => [...prev, subscription]);
-  };
+  const addSubscription = (title: string, amount: number, cycle: BillingCycle, endDate?: string) =>
+    mutate(() => addSubscriptionRecord(title, amount, cycle, endDate));
 
-  const removeSubscription = (id: string) => {
-    deleteSubscriptionRecord(id);
-    setSubscriptions(prev => prev.filter(s => s.id !== id));
-  };
+  const removeSubscription = (id: string) => mutate(() => deleteSubscriptionRecord(id));
 
   // Used by single edits and TSV bulk edits, which produce the full updated list
-  const replaceSubscriptions = (next: Subscription[]) => {
-    saveSubscriptions(next);
-    setSubscriptions(next);
-  };
+  const replaceSubscriptions = (next: Subscription[]) => mutate(() => saveSubscriptions(next));
 
   // Replace all data with a backup, then catch up on days passed since its last update
   const restoreData = (data: Record<string, string | null>) => {

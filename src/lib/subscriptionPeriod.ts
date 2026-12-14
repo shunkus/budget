@@ -37,11 +37,11 @@ export function getEndDateAfterMonths(startDate: string, months: number): string
   return fromUtc(d > daysInTarget ? target : target - DAY_MS);
 }
 
-// Days to charge when catching up from `lastUpdateDate` to `today`, stopping after the end date
-export function getChargeableDays(endDate: string | undefined, lastUpdateDate: string, today: string): number {
-  const daysPassed = daysBetween(lastUpdateDate, today);
-  if (!endDate) return Math.max(0, daysPassed);
-  return Math.max(0, Math.min(daysPassed, daysBetween(lastUpdateDate, endDate)));
+// Days charged from a fixed origin (1970-01-01) through `date`, stopping after the end date.
+// Charges are rounded on this running total, so a daily cost below ¥0.5 still adds up over time
+export function getChargedDaysThrough(endDate: string | undefined, date: string): number {
+  const days = daysBetween('1970-01-01', date);
+  return endDate ? Math.min(days, daysBetween('1970-01-01', endDate)) : days;
 }
 
 export const isSubscriptionExpired = (subscription: { endDate?: string }, today: string) =>

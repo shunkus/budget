@@ -32,8 +32,9 @@ export default function Dashboard() {
   };
 
   const handleEditSave = () => {
+    // An emptied or invalid field keeps the current budget instead of setting it to ¥0
     const amount = Number(editValue);
-    if (!isNaN(amount)) {
+    if (editValue.trim() !== '' && Number.isInteger(amount) && amount !== budgetData.currentBudget) {
       updateCurrentBudget(amount);
     }
     setIsEditing(false);

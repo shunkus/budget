@@ -141,9 +141,9 @@ export default function ExpenseHistoryModal({ isOpen, onClose }: ExpenseHistoryM
 
   const handleDelete = (record: TransactionItem) => {
     if (record.type === 'expense') {
-      removeExpense(record.id, record.amount);
+      removeExpense(record.id);
     } else {
-      removeIncome(record.id, record.amount);
+      removeIncome(record.id);
     }
     setEditingId(null);
   };
