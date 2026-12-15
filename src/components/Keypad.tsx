@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useBudget } from '@/contexts/BudgetContext';
 import { getKeypadKeyHeight, saveKeypadKeyHeight } from '@/lib/storage';
 import { AMOUNT_WINDOW_DAYS, AmountMatch, MAX_CATEGORY_LENGTH, MAX_NOTE_LENGTH, getFrequentCategories, getFrequentNotes, getFrequentValues, getLastCategoryForNote, getTopEntriesForAmount } from '@/lib/suggestions';
@@ -45,6 +45,26 @@ export default function Keypad() {
   const [focusedField, setFocusedField] = useState<'note' | 'category' | null>(null);
   const noteInputRef = useRef<HTMLInputElement>(null);
   const categoryInputRef = useRef<HTMLInputElement>(null);
+  const blurTimerRef = useRef<number | null>(null);
+
+  const cancelBlurTimer = () => {
+    if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = null;
+  };
+  const focusField = (field: 'note' | 'category') => {
+    cancelBlurTimer();
+    setFocusedField(field);
+  };
+  // Keep the suggestions for a moment after the field loses focus: on iOS Safari a tap on a chip
+  // blurs the field before the click arrives, and hiding the chips at blur swallows the tap
+  const blurField = () => {
+    cancelBlurTimer();
+    blurTimerRef.current = window.setTimeout(() => {
+      blurTimerRef.current = null;
+      setFocusedField(null);
+    }, 300);
+  };
+  useEffect(() => cancelBlurTimer, []);
 
   const result = evaluate(expression);
   const amount = result === null ? 0 : Math.round(result);
@@ -162,6 +182,8 @@ export default function Keypad() {
       updateCategory(value);
       categoryInputRef.current?.blur();
     }
+    cancelBlurTimer();
+    setFocusedField(null);
   };
 
   const renderKey = (label: string, onClick: () => void, style: KeyStyle, extraClass = '', ariaLabel?: string) => (
@@ -205,8 +227,8 @@ export default function Keypad() {
             type="text"
             value={note}
             onChange={(e) => updateNote(e.target.value)}
-            onFocus={() => setFocusedField('note')}
-            onBlur={() => setFocusedField(null)}
+            onFocus={() => focusField('note')}
+            onBlur={blurField}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
             maxLength={MAX_NOTE_LENGTH}
             placeholder="Memo (optional)"
@@ -220,11 +242,11 @@ export default function Keypad() {
             value={category}
             onChange={(e) => updateCategory(e.target.value)}
             onFocus={(e) => {
-              setFocusedField('category');
+              focusField('category');
               // Typing replaces an auto-filled category instead of appending to it
               if (!isCategoryTouched) e.target.select();
             }}
-            onBlur={() => setFocusedField(null)}
+            onBlur={blurField}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
             maxLength={MAX_CATEGORY_LENGTH}
             placeholder="Category"
@@ -249,8 +271,9 @@ export default function Keypad() {
             <button
               key={value}
               type="button"
-              // Keep the input focused until the click lands
+              // Keep the input focused until the click lands (mousedown for Safari)
               onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleTextSuggestion(value)}
               className="shrink-0 px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-full text-sm text-blue-700 hover:bg-blue-100 active:scale-95 transition"
             >
